@@ -271,6 +271,16 @@ function showFatalError(title, desc) {
   errorOverlay.classList.add('active');
 }
 
+const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+const toastEl = document.getElementById('toast');
+let toastTimer = null;
+function showToast(msg) {
+  toastEl.textContent = msg;
+  toastEl.style.opacity = '1';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastEl.style.opacity = '0'; }, 1600);
+}
+
 let THREE, OrbitControls, isSoftwareFallback = false;
 
 async function loadThreeModules() {
@@ -303,7 +313,6 @@ if (loadedThree) {
   THREE = loadedThree.THREE;
   OrbitControls = loadedThree.OrbitControls;
 } else {
-  // Fallback 3D engine (pure Canvas 2D projection) for offline / iOS QuickLook preview where CDN modules are blocked
   isSoftwareFallback = true;
   class Vec3 {
     constructor(x=0,y=0,z=0){this.x=x;this.y=y;this.z=z;}
@@ -315,9 +324,7 @@ if (loadedThree) {
     normalize(){const l=Math.hypot(this.x,this.y,this.z)||1;return new Vec3(this.x/l,this.y/l,this.z/l);}
     lerpVectors(a,b,t){this.x=a.x+(b.x-a.x)*t;this.y=a.y+(b.y-a.y)*t;this.z=a.z+(b.z-a.z)*t;return this;}
   }
-  class MathUtils {
-    static clamp(v,a,b){return Math.max(a,Math.min(b,v));}
-  }
+  class MathUtils { static clamp(v,a,b){return Math.max(a,Math.min(b,v));} }
   class Color { constructor(hex){this.hex=hex;} }
   class FogExp2 { constructor(hex,d){this.color=new Color(hex);this.density=d;} }
   class Object3D {
@@ -349,39 +356,25 @@ if (loadedThree) {
   }
   class Group extends Object3D {}
   class Raycaster {
-    constructor(){this._rayOrigin=new Vec3();this._rayDir=new Vec3();}
-    setFromCamera(ndc,cam){
-      this._ndc=ndc; this._cam=cam;
-    }
+    setFromCamera(ndc,cam){this._ndc=ndc;this._cam=cam;}
     intersectObjects(meshes){
       const hits=[];
       const tgt=this._cam._lookTarget || new Vec3(0,2,-25);
       const fwd=tgt.sub(this._cam.position).normalize();
       const worldUp=new Vec3(0,1,0);
-      const right=new Vec3(
-        fwd.y*worldUp.z - fwd.z*worldUp.y,
-        fwd.z*worldUp.x - fwd.x*worldUp.z,
-        fwd.x*worldUp.y - fwd.y*worldUp.x
-      ).normalize();
-      const up=new Vec3(
-        right.y*fwd.z - right.z*fwd.y,
-        right.z*fwd.x - right.x*fwd.z,
-        right.x*fwd.y - right.y*fwd.x
-      );
+      const right=new Vec3(fwd.y*worldUp.z-fwd.z*worldUp.y,fwd.z*worldUp.x-fwd.x*worldUp.z,fwd.x*worldUp.y-fwd.y*worldUp.x).normalize();
+      const up=new Vec3(right.y*fwd.z-right.z*fwd.y,right.z*fwd.x-right.x*fwd.z,right.x*fwd.y-right.y*fwd.x);
       const fovRad=(this._cam.fov||48)*Math.PI/180;
       const tanHalf=Math.tan(fovRad/2);
       const asp=this._cam.aspect||1;
       for(const m of meshes){
         const g=m.userData.seatGroup || m;
-        const p=g.position;
-        const rel=p.sub(this._cam.position);
+        const rel=g.position.sub(this._cam.position);
         const z=rel.x*fwd.x+rel.y*fwd.y+rel.z*fwd.z;
         if(z<=0.5)continue;
         const x=rel.x*right.x+rel.y*right.y+rel.z*right.z;
         const y=rel.x*up.x+rel.y*up.y+rel.z*up.z;
-        const sx=x/(z*tanHalf*asp);
-        const sy=y/(z*tanHalf);
-        const dist=Math.hypot(sx-this._ndc.x,sy-this._ndc.y);
+        const dist=Math.hypot(x/(z*tanHalf*asp)-this._ndc.x,y/(z*tanHalf)-this._ndc.y);
         if(dist<0.075) hits.push({distance:z,object:m});
       }
       hits.sort((a,b)=>a.distance-b.distance);
@@ -400,7 +393,6 @@ if (loadedThree) {
     setSize(w,h){this._w=w;this._h=h;const dpr=Math.min(window.devicePixelRatio||1,2);this.domElement.width=w*dpr;this.domElement.height=h*dpr;this.ctx.setTransform(dpr,0,0,dpr,0,0);}
     render(scene,cam){
       const ctx=this.ctx, w=this._w, h=this._h;
-      ctx.fillStyle='#1b1312'; ctx.fillRect(0,0,w,h);
       const tgt=cam._lookTarget || new Vec3(0,2,-25);
       const fwd=tgt.sub(cam.position).normalize();
       const worldUp=new Vec3(0,1,0);
@@ -408,13 +400,11 @@ if (loadedThree) {
       const up=new Vec3(right.y*fwd.z-right.z*fwd.y,right.z*fwd.x-right.x*fwd.z,right.x*fwd.y-right.y*fwd.x);
       const fovRad=(cam.fov||48)*Math.PI/180;
       const f=(h*0.5)/Math.tan(fovRad/2);
-      // Sky/hall gradient backdrop
       const grad=ctx.createLinearGradient(0,0,0,h);
       grad.addColorStop(0,'#2e1f1c');
       grad.addColorStop(0.55,'#1d1413');
       grad.addColorStop(1,'#120c0c');
       ctx.fillStyle=grad; ctx.fillRect(0,0,w,h);
-
       const drawList=[];
       const collect=(obj,ox,oy,oz)=>{
         const x=ox+obj.position.x, y=oy+obj.position.y, z=oz+obj.position.z;
@@ -424,15 +414,16 @@ if (loadedThree) {
           if(cz>0.4){
             const cx=rel.x*right.x+rel.y*right.y+rel.z*right.z;
             const cy=rel.x*up.x+rel.y*up.y+rel.z*up.z;
-            const sx=w*0.5+(cx/cz)*f;
-            const sy=h*0.5-(cy/cz)*f;
-            const gw=obj.geometry.w||0.8;
-            const gh=obj.geometry.h||0.8;
-            const gd=obj.geometry.d||0.8;
-            const boxW=Math.max(3,Math.min(420,(Math.max(gw,gd*0.35)/cz)*f));
-            const boxH=Math.max(3,Math.min(340,(gh/cz)*f));
-            const isSeat=Boolean(obj.userData && obj.userData.seatGroup);
-            drawList.push({cz,sx,sy,boxW,boxH,color:obj.material.color,emissive:obj.material.emissive,isSeat});
+            drawList.push({
+              cz,
+              sx:w*0.5+(cx/cz)*f,
+              sy:h*0.5-(cy/cz)*f,
+              boxW:Math.max(3,Math.min(420,(Math.max(obj.geometry.w||0.8,(obj.geometry.d||0.8)*0.35)/cz)*f)),
+              boxH:Math.max(3,Math.min(340,((obj.geometry.h||0.8)/cz)*f)),
+              color:obj.material.color,
+              emissive:obj.material.emissive,
+              isSeat:Boolean(obj.userData && obj.userData.seatGroup)
+            });
           }
         }
         for(const ch of obj.children) collect(ch,x,y,z);
@@ -441,15 +432,9 @@ if (loadedThree) {
       drawList.sort((a,b)=>b.cz-a.cz);
       for(const it of drawList){
         const raw=it.emissive||it.color||0x885544;
-        const hex=(typeof raw==='number'?raw:0x885544).toString(16).padStart(6,'0');
-        ctx.fillStyle='#'+hex;
+        ctx.fillStyle='#'+(typeof raw==='number'?raw:0x885544).toString(16).padStart(6,'0');
         ctx.globalAlpha=it.isSeat?0.96:Math.max(0.32,Math.min(0.88,1.25-it.cz/80));
         ctx.fillRect(it.sx-it.boxW*0.5,it.sy-it.boxH*0.5,it.boxW,it.boxH);
-        if(it.isSeat){
-          ctx.strokeStyle='rgba(255,235,205,0.22)';
-          ctx.lineWidth=1;
-          ctx.strokeRect(it.sx-it.boxW*0.5,it.sy-it.boxH*0.5,it.boxW,it.boxH);
-        }
       }
       ctx.globalAlpha=1;
     }
@@ -468,8 +453,8 @@ if (loadedThree) {
         this._lx=e.clientX;this._ly=e.clientY;
         const off=this.cam.position.sub(this.target);
         const r=Math.hypot(off.x,off.y,off.z)||1;
-        let yaw=Math.atan2(off.x,off.z)-dx*0.008;
-        let pitch=MathUtils.clamp(Math.asin(MathUtils.clamp(off.y/r,-0.99,0.99))+dy*0.007,0.1,1.45);
+        const yaw=Math.atan2(off.x,off.z)-dx*0.008;
+        const pitch=MathUtils.clamp(Math.asin(MathUtils.clamp(off.y/r,-0.99,0.99))+dy*0.007,0.1,1.45);
         const cp=Math.cos(pitch);
         this.cam.position.set(this.target.x+Math.sin(yaw)*cp*r,this.target.y+Math.sin(pitch)*r,this.target.z+Math.cos(yaw)*cp*r);
       });
@@ -478,16 +463,21 @@ if (loadedThree) {
     update(){this.cam._lookTarget=this.target.clone();}
     dispose(){}
   }
-  THREE={Vec3,MathUtils,Color,FogExp2,Scene,PerspectiveCamera,HemisphereLight,DirectionalLight,SpotLight,PointLight,BoxGeometry,CylinderGeometry,TorusGeometry,MeshStandardMaterial,MeshBasicMaterial,CanvasTexture,Mesh,Group,Raycaster,WebGLRenderer,Vector2:function(x=0,y=0){this.x=x;this.y=y;},PCFSoftShadowMap:1,SRGBColorSpace:'srgb',ACESFilmicToneMapping:1};
+  THREE={
+    Vector3:Vec3,MathUtils,Color,FogExp2,Scene,PerspectiveCamera,HemisphereLight,DirectionalLight,SpotLight,PointLight,
+    BoxGeometry,CylinderGeometry,TorusGeometry,MeshStandardMaterial,MeshBasicMaterial,CanvasTexture,Mesh,Group,Raycaster,
+    WebGLRenderer,Vector2:function(x=0,y=0){this.x=x;this.y=y;},PCFSoftShadowMap:1,SRGBColorSpace:'srgb',
+    RepeatWrapping:1000,ACESFilmicToneMapping:1
+  };
   OrbitControls=OrbitControls;
-  showToast('Открыто в упрощённом режиме (без WebGL/CDN)');
+  queueMicrotask(() => showToast('Открыто в упрощённом режиме'));
 }
 
 const host = document.getElementById('stage');
 
 const testCanvas = document.createElement('canvas');
 const gl = testCanvas.getContext('webgl2') || testCanvas.getContext('webgl') || testCanvas.getContext('experimental-webgl');
-if (!gl) {
+if (!gl && !isSoftwareFallback) {
   showFatalError('WebGL недоступен', 'Ваш браузер или устройство не поддерживает WebGL.');
   throw new Error('WebGL unavailable');
 }
@@ -509,11 +499,19 @@ const amphPose = {
   pos: new THREE.Vector3(0, 15.2, 24.8),
   target: new THREE.Vector3(0, 4.6, -1.5)
 };
+
+function applyResponsiveFov(w, h) {
+  const isPortraitMobile = isMobile && h > w * 1.15;
+  const targetFov = isPortraitMobile ? 60 : 48;
+  if (camera.fov !== targetFov) {
+    camera.fov = targetFov;
+  }
+}
+
 camera.position.copy(overviewPose.pos);
 applyResponsiveFov(window.innerWidth, window.innerHeight);
 camera.updateProjectionMatrix();
 
-const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 const renderer = new THREE.WebGLRenderer({
   antialias: !isMobile,
   powerPreference: 'default'
@@ -657,7 +655,6 @@ function addBox(w, h, d, material, x, y, z, cast = false, receive = true) {
   return mesh;
 }
 
-// Архитектурная оболочка зала
 addBox(35, 1, 62, riserWoodMat, 0, -0.5, -6, false, true);
 addBox(35, 18, 0.8, plasterWallMat, 0, 8.5, -36.6, false, true);
 addBox(35, 18, 0.8, plasterWallMat, 0, 8.5, 24.6, false, true);
@@ -665,7 +662,6 @@ addBox(0.8, 18, 62, plasterWallMat, -17.1, 8.5, -6, false, true);
 addBox(0.8, 18, 62, plasterWallMat, 17.1, 8.5, -6, false, true);
 addBox(35, 0.8, 62, ceilingMat, 0, 17.2, -6, false, true);
 
-// Молдинги, пилястры и боковые двери (перенесены в переход между партером и амфитеатром: z ≈ -8.6)
 for (const side of [-1, 1]) {
   addBox(0.35, 0.45, 60, creamTrimMat, side * 16.5, 14.2, -6);
   addBox(0.22, 0.22, 60, brassMat, side * 16.58, 4.2, -6);
@@ -682,7 +678,6 @@ for (const side of [-1, 1]) {
   addBox(0.32, 3.4, 2.8, darkMetalMat, side * 16.6, doorY - 0.1, doorZ);
 }
 
-// Люстры
 const chandelierGeo = trackGeo(new THREE.CylinderGeometry(2.1, 1.65, 0.55, 20));
 const chandelierRingGeo = trackGeo(new THREE.TorusGeometry(2.12, 0.09, 10, 28));
 for (const z of [-24, -12, 0, 12]) {
@@ -696,7 +691,6 @@ for (const z of [-24, -12, 0, 12]) {
   scene.add(ch);
 }
 
-// Сцена приподнята ещё на ~50 см (итого ~1.0 м над базой зала, y = 1.00)
 addBox(23, 2.0, 6.2, stageFloorMat, 0, 0.0, -32.4, false, true);
 addBox(23, 0.1, 0.35, creamTrimMat, 0, 1.03, -29.3, false, true);
 addBox(22.4, 11.2, 0.5, stageVoidMat, 0, 5.8, -35.8, false, true);
@@ -707,7 +701,6 @@ addBox(20.4, 0.26, 0.9, brassMat, 0, 10.05, -30.35, false, true);
 addBox(3.2, 9.0, 0.55, curtainMat, -8.3, 5.0, -30.8, true, true);
 addBox(3.2, 9.0, 0.55, curtainMat, 8.3, 5.0, -30.8, true, true);
 
-// Сплошной пол без пропасти между партером и амфитеатром
 const seatsConfig = [];
 const parterreRows = [];
 for (let r = 1; r <= 9; r++) {
@@ -724,7 +717,6 @@ for (let r = 1; r <= 9; r++) {
   }
 }
 
-// Переходная площадка-пол между партером (z=-10.1, y=1.90) и амфитеатром (z=-7.6, y=2.04)
 addBox(33.4, 2.45, 2.35, woodFloorMat, 0, 0.72, -9.05, false, true);
 
 const amphRows = [];
@@ -747,33 +739,22 @@ for (let r = 1; r <= 13; r++) {
   for (let i = 0; i < 7; i++) seatsConfig.push({ x: 5.0 + i * 1.05, y, z, row: r, num: 7 - i, section: 'Амфитеатр' });
 }
 
-// Ковровые дорожки строго по ступеням проходов (без полётов над уровнем пола)
 function addSteppedCarpetRow(x, y, z, depth, width) {
   addBox(width, 0.032, depth, carpetMat, x, y + 0.016, z, false, true);
   addBox(0.07, 0.034, depth, carpetEdgeMat, x - width * 0.5 - 0.035, y + 0.017, z, false, true);
   addBox(0.07, 0.034, depth, carpetEdgeMat, x + width * 0.5 + 0.035, y + 0.017, z, false, true);
 }
 
-// Партер: центральный проход и боковые проходы
 for (const row of parterreRows) {
   addSteppedCarpetRow(0, row.y, row.z, 2.06, 1.32);
-  for (const side of [-1, 1]) {
-    addSteppedCarpetRow(side * 14.3, row.y, row.z, 2.06, 1.08);
-  }
+  for (const side of [-1, 1]) addSteppedCarpetRow(side * 14.3, row.y, row.z, 2.06, 1.08);
 }
-// Переходная площадка между партером и амфитеатром
 addSteppedCarpetRow(0, 1.94, -9.05, 2.15, 1.32);
-for (const side of [-1, 1]) {
-  addSteppedCarpetRow(side * 14.3, 1.94, -9.05, 2.15, 1.08);
-}
-// Амфитеатр: ТОЛЬКО по бокам (в центре прохода нет -> коврика нет)
+for (const side of [-1, 1]) addSteppedCarpetRow(side * 14.3, 1.94, -9.05, 2.15, 1.08);
 for (const row of amphRows) {
-  for (const side of [-1, 1]) {
-    addSteppedCarpetRow(side * 14.3, row.y, row.z, 1.68, 1.08);
-  }
+  for (const side of [-1, 1]) addSteppedCarpetRow(side * 14.3, row.y, row.z, 1.68, 1.08);
 }
 
-// Кресла
 const seats = [];
 const hitMeshes = [];
 const seatGeo = {
@@ -794,30 +775,20 @@ function createSeat(cfg, index) {
   const group = new THREE.Group();
   group.position.set(cfg.x, cfg.y, cfg.z);
   group.rotation.y = Math.PI;
-
   const status = (index % 13 === 3 || index % 17 === 6) ? 'busy' : 'free';
-  group.userData = {
-    row: cfg.row,
-    num: cfg.num,
-    section: cfg.section,
-    status,
-    id: `${cfg.section}-${cfg.row}-${cfg.num}`
-  };
+  group.userData = { row: cfg.row, num: cfg.num, section: cfg.section, status, id: `${cfg.section}-${cfg.row}-${cfg.num}` };
 
   const base = new THREE.Mesh(seatGeo.base, seatMaterials.sideShell);
   base.position.set(0, 0.23, 0);
-
   const cushion = new THREE.Mesh(seatGeo.cushion, seatMaterials.freeFabric);
   cushion.position.set(0, 0.41, 0.03);
   cushion.castShadow = !isMobile;
   cushion.receiveShadow = true;
-
   const back = new THREE.Mesh(seatGeo.back, seatMaterials.freeBack);
   back.position.set(0, 0.88, -0.26);
   back.rotation.x = -0.14;
   back.castShadow = !isMobile;
   back.receiveShadow = true;
-
   const backPad = new THREE.Mesh(seatGeo.backPad, seatMaterials.freeFabric);
   backPad.position.set(0, 0.91, -0.14);
   backPad.rotation.x = -0.14;
@@ -827,17 +798,13 @@ function createSeat(cfg, index) {
     shell.position.set(sx, 0.78, -0.26);
     shell.rotation.x = -0.14;
     group.add(shell);
-
     const armTop = new THREE.Mesh(seatGeo.armTop, seatMaterials.armrest);
     armTop.position.set(sx, 0.68, 0.03);
     armTop.castShadow = !isMobile;
-
     const armSupport = new THREE.Mesh(seatGeo.armSupport, seatMaterials.sideShell);
     armSupport.position.set(sx, 0.51, 0.26);
-
     group.add(armTop, armSupport);
   }
-
   for (const sx of [-0.28, 0.28]) {
     for (const sz of [-0.22, 0.24]) {
       const leg = new THREE.Mesh(seatGeo.leg, darkMetalMat);
@@ -845,10 +812,8 @@ function createSeat(cfg, index) {
       group.add(leg);
     }
   }
-
   const plaque = new THREE.Mesh(seatGeo.plaque, brassMat);
   plaque.position.set(0, 0.53, 0.35);
-
   const hit = new THREE.Mesh(seatGeo.hit, hitMat);
   hit.position.set(0, 0.78, 0);
   hit.userData.seatGroup = group;
@@ -858,7 +823,6 @@ function createSeat(cfg, index) {
   group.userData.back = back;
   group.userData.backPad = backPad;
   group.userData.hit = hit;
-
   scene.add(group);
   seats.push(group);
   hitMeshes.push(hit);
@@ -867,7 +831,6 @@ function createSeat(cfg, index) {
 
 seatsConfig.forEach((cfg, i) => createSeat(cfg, i));
 
-// Состояние и интерфейс
 let selectedSeat = null;
 let seatMode = false;
 let transition = null;
@@ -883,7 +846,6 @@ const exitSeatBtn = document.getElementById('exitSeat');
 const overviewBtn = document.getElementById('overview');
 const parterreViewBtn = document.getElementById('parterreView');
 const amphViewBtn = document.getElementById('amphView');
-const toastEl = document.getElementById('toast');
 const hudEl = document.querySelector('.hud');
 const hudToggleBtn = document.getElementById('hudToggle');
 if (hudToggleBtn && hudEl) {
@@ -941,15 +903,6 @@ function updateHUD() {
   }
 }
 
-let toastTimer = null;
-function showToast(msg) {
-  toastEl.textContent = msg;
-  toastEl.style.opacity = '1';
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { toastEl.style.opacity = '0'; }, 1600);
-}
-
-// Свободная камера с удобным панорамированием (ЛКМ — вращение, ПКМ / 2 пальца — сдвиг)
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
@@ -1002,9 +955,8 @@ function animateCameraTo(targetPos, targetLook, duration, onComplete) {
     camera.position.lerpVectors(startPos, targetPos, k);
     controls.target.lerpVectors(startTarget, targetLook, k);
     camera.lookAt(controls.target);
-    if (t < 1) {
-      requestAnimationFrame(step);
-    } else {
+    if (t < 1) requestAnimationFrame(step);
+    else {
       transition = null;
       if (onComplete) onComplete();
     }
@@ -1014,11 +966,7 @@ function animateCameraTo(targetPos, targetLook, duration, onComplete) {
 
 function applyFirstPersonLook() {
   const cp = Math.cos(firstPerson.pitch);
-  const dir = new THREE.Vector3(
-    Math.sin(firstPerson.yaw) * cp,
-    Math.sin(firstPerson.pitch),
-    -Math.cos(firstPerson.yaw) * cp
-  );
+  const dir = new THREE.Vector3(Math.sin(firstPerson.yaw) * cp, Math.sin(firstPerson.pitch), -Math.cos(firstPerson.yaw) * cp);
   const tgt = camera.position.clone().add(dir);
   camera._lookTarget = tgt;
   camera.lookAt(tgt);
@@ -1028,21 +976,14 @@ function enterSeatView() {
   if (!selectedSeat || selectedSeat.userData.status === 'busy' || seatMode) return;
   const worldPos = new THREE.Vector3();
   selectedSeat.getWorldPosition(worldPos);
-
-  const eye = new THREE.Vector3(
-    THREE.MathUtils.clamp(worldPos.x, -15.8, 15.8),
-    worldPos.y + 1.38,
-    worldPos.z - 0.34
-  );
+  const eye = new THREE.Vector3(THREE.MathUtils.clamp(worldPos.x, -15.8, 15.8), worldPos.y + 1.38, worldPos.z - 0.34);
   const aimY = (isMobile && window.innerHeight > window.innerWidth * 1.15) ? 5.1 : 4.2;
   const aim = new THREE.Vector3(0, aimY, -32.5);
   const dir = aim.clone().sub(eye).normalize();
-
   firstPerson.yaw = Math.atan2(dir.x, -dir.z);
   firstPerson.pitch = THREE.MathUtils.clamp(Math.asin(dir.y), -0.45, 0.45);
   seatMode = true;
   updateHUD();
-
   animateCameraTo(eye, eye.clone().add(dir), 950, () => {
     controls.enabled = false;
     camera.position.copy(eye);
@@ -1055,7 +996,6 @@ function exitSeatView(pose = overviewPose) {
   seatMode = false;
   cancelTransition();
   updateHUD();
-
   animateCameraTo(pose.pos, pose.target, 850, () => {
     controls.target.copy(pose.target);
     controls.enabled = true;
@@ -1072,18 +1012,14 @@ function pickSeatAt(clientX, clientY) {
   pointerNDC.x = ((clientX - rect.left) / rect.width) * 2 - 1;
   pointerNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
   raycaster.setFromCamera(pointerNDC, camera);
-
   const hits = raycaster.intersectObjects(hitMeshes, false);
   if (!hits.length) return;
-
   const seat = hits[0].object.userData.seatGroup;
   if (!seat) return;
-
   if (seat.userData.status === 'busy') {
     showToast('Это место уже занято');
     return;
   }
-
   const prev = selectedSeat;
   selectedSeat = seat;
   if (prev && prev !== seat) applySeatAppearance(prev);
@@ -1092,10 +1028,7 @@ function pickSeatAt(clientX, clientY) {
 }
 
 renderer.domElement.addEventListener('pointerdown', (e) => {
-  if (transition) {
-    cancelTransition();
-    controls.enabled = !seatMode;
-  }
+  if (transition) { cancelTransition(); controls.enabled = !seatMode; }
   if (seatMode) {
     activePointerDrag = { id: e.pointerId, x: e.clientX, y: e.clientY };
     renderer.domElement.setPointerCapture(e.pointerId);
@@ -1116,103 +1049,49 @@ renderer.domElement.addEventListener('pointermove', (e) => {
     return;
   }
   if (downCandidate && downCandidate.id === e.pointerId) {
-    if (Math.hypot(e.clientX - downCandidate.x, e.clientY - downCandidate.y) > 8) {
-      downCandidate.moved = true;
-    }
+    if (Math.hypot(e.clientX - downCandidate.x, e.clientY - downCandidate.y) > 8) downCandidate.moved = true;
   }
 }, { passive: true });
 
 function finishPointer(e) {
-  if (activePointerDrag && activePointerDrag.id === e.pointerId) {
-    activePointerDrag = null;
-  }
+  if (activePointerDrag && activePointerDrag.id === e.pointerId) activePointerDrag = null;
   if (downCandidate && downCandidate.id === e.pointerId) {
     const wasTap = !downCandidate.moved && e.type !== 'pointercancel';
-    const x = downCandidate.x;
-    const y = downCandidate.y;
+    const x = downCandidate.x, y = downCandidate.y;
     downCandidate = null;
     if (wasTap) pickSeatAt(x, y);
   }
 }
 renderer.domElement.addEventListener('pointerup', finishPointer);
 renderer.domElement.addEventListener('pointercancel', finishPointer);
-
 renderer.domElement.addEventListener('wheel', () => {
-  if (transition) {
-    cancelTransition();
-    controls.enabled = !seatMode;
-  }
+  if (transition) { cancelTransition(); controls.enabled = !seatMode; }
 }, { passive: true });
 
 seatViewBtn.addEventListener('click', enterSeatView);
 exitSeatBtn.addEventListener('click', () => exitSeatView(overviewPose));
 overviewBtn.addEventListener('click', () => {
-  if (seatMode || transition) {
-    exitSeatView(overviewPose);
-    return;
-  }
-  if (selectedSeat) {
-    const prev = selectedSeat;
-    selectedSeat = null;
-    applySeatAppearance(prev);
-    updateHUD();
-  }
-  animateCameraTo(overviewPose.pos, overviewPose.target, 800, () => {
-    controls.target.copy(overviewPose.target);
-    controls.enabled = true;
-    clampOverviewCamera();
-  });
+  if (seatMode || transition) { exitSeatView(overviewPose); return; }
+  if (selectedSeat) { const prev = selectedSeat; selectedSeat = null; applySeatAppearance(prev); updateHUD(); }
+  animateCameraTo(overviewPose.pos, overviewPose.target, 800, () => { controls.target.copy(overviewPose.target); controls.enabled = true; clampOverviewCamera(); });
 });
-
 parterreViewBtn.addEventListener('click', () => {
-  if (seatMode || transition) {
-    seatMode = false;
-    cancelTransition();
-    updateHUD();
-  }
-  animateCameraTo(parterrePose.pos, parterrePose.target, 800, () => {
-    controls.target.copy(parterrePose.target);
-    controls.enabled = true;
-    clampOverviewCamera();
-  });
+  if (seatMode || transition) { seatMode = false; cancelTransition(); updateHUD(); }
+  animateCameraTo(parterrePose.pos, parterrePose.target, 800, () => { controls.target.copy(parterrePose.target); controls.enabled = true; clampOverviewCamera(); });
 });
-
 amphViewBtn.addEventListener('click', () => {
-  if (seatMode || transition) {
-    seatMode = false;
-    cancelTransition();
-    updateHUD();
-  }
-  animateCameraTo(amphPose.pos, amphPose.target, 800, () => {
-    controls.target.copy(amphPose.target);
-    controls.enabled = true;
-    clampOverviewCamera();
-  });
+  if (seatMode || transition) { seatMode = false; cancelTransition(); updateHUD(); }
+  animateCameraTo(amphPose.pos, amphPose.target, 800, () => { controls.target.copy(amphPose.target); controls.enabled = true; clampOverviewCamera(); });
 });
 
 renderer.domElement.addEventListener('webglcontextlost', (e) => {
-  e.preventDefault();
-  contextLost = true;
-  cancelTransition();
+  e.preventDefault(); contextLost = true; cancelTransition();
   showFatalError('Контекст WebGL потерян', 'Графический контекст был прерван. Нажмите «Перезагрузить».');
 }, false);
-
-renderer.domElement.addEventListener('webglcontextrestored', () => {
-  contextLost = false;
-  errorOverlay.classList.remove('active');
-}, false);
-
-function applyResponsiveFov(w, h) {
-  const isPortraitMobile = isMobile && h > w * 1.15;
-  const targetFov = isPortraitMobile ? 60 : 48;
-  if (camera.fov !== targetFov) {
-    camera.fov = targetFov;
-  }
-}
+renderer.domElement.addEventListener('webglcontextrestored', () => { contextLost = false; errorOverlay.classList.remove('active'); }, false);
 
 function onResize() {
-  const w = window.innerWidth;
-  const h = window.innerHeight;
+  const w = window.innerWidth, h = window.innerHeight;
   camera.aspect = w / h;
   applyResponsiveFov(w, h);
   camera.updateProjectionMatrix();
@@ -1225,10 +1104,7 @@ let rafId = 0;
 function renderLoop() {
   rafId = requestAnimationFrame(renderLoop);
   if (contextLost) return;
-  if (!seatMode && !transition) {
-    controls.update();
-    clampOverviewCamera();
-  }
+  if (!seatMode && !transition) { controls.update(); clampOverviewCamera(); }
   renderer.render(scene, camera);
 }
 renderLoop();
